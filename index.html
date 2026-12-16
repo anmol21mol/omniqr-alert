@@ -14,6 +14,7 @@
       --muted: #9fb0c7;
       --border: rgba(255, 255, 255, 0.08);
       --ok: #22c55e;
+      --warn: #f59e0b;
       --shield-bg: rgba(0, 173, 181, 0.1);
     }
 
@@ -83,6 +84,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 10px;
     }
 
     .tag-id {
@@ -100,11 +102,36 @@
       font-weight: 600;
     }
 
+    .status-pill.missing {
+      color: var(--warn);
+    }
+
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
       background: var(--ok);
+      flex-shrink: 0;
+    }
+
+    .status-pill.missing .dot {
+      background: var(--warn);
+    }
+
+    .missing-banner {
+      display: none;
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .missing-banner.show {
+      display: block;
     }
 
     .label {
@@ -335,10 +362,14 @@
     <section class="card">
       <div class="status-row">
         <div>
-          <div class="tag-id" id="displayTag">Tag ID: TAG-002</div>
-          <div class="status-pill" id="scannerStatus"><span class="dot"></span> Scanner: Unknown (Protected)</div>
+          <div class="tag-id" id="displayTag">Tag ID: Missing Tag ID</div>
+          <div class="status-pill missing" id="scannerStatus"><span class="dot"></span> Scan a valid OmniQR tag</div>
         </div>
         <div style="font-size: 22px;">🚗</div>
+      </div>
+      <div class="missing-banner show" id="missingTagBanner">
+        <strong>Missing Tag ID / Scan a valid OmniQR tag</strong><br />
+        कृपया वैध OmniQR टैग स्कैन करें या <code>?tag=YOUR_TAG_ID</code> के साथ लिंक खोलें।
       </div>
     </section>
 
@@ -347,7 +378,7 @@
       <div class="title">आपकी क्या समस्या है? / Select Alert</div>
       <p class="desc">वाहन या मालिक को तुरंत अलर्ट भेजने के लिए नीचे से सही विकल्प चुनें — हर अलर्ट एक मदद और ज़िम्मेदारी है।</p>
 
-      <div id="optionsList" class="options-list">
+      <div id="optionsList" class="options-list locked">
         <button class="opt-btn" onclick="submitAlertDirect('Wrong parking / blocking — गाड़ी गलत जगह पार्क है या पार्किंग/गेट/रास्ता रोक रही है', this)">
           🚨 Wrong parking / blocking
           <span class="opt-sub">गाड़ी गलत जगह पार्क है या पार्किंग/गेट/रास्ता रोक रही है</span>
@@ -380,7 +411,7 @@
         <strong>नया टैग एक्टिवेट करना है? / Tag Owner?</strong>
         Activate new tag / नया टैग रजिस्टर करें
       </div>
-      <a class="reg-btn" id="regPageLink" href="activate.html?tag=TAG-002">
+      <a class="reg-btn" id="regPageLink" href="activate.html">
         Register / एक्टिवेट →
       </a>
     </div>
@@ -402,38 +433,28 @@
 
   <script>
     const OMNIQR_CONFIG = {
-      defaultTag: "TAG-002",
       submitEndpoint: "https://script.google.com/macros/s/AKfycbzBquAPHKJhbm7quaZ4Yy_Gi1usyCEIN9BYVAPTo6gohKU4j4kCceAXJc5lMhXm3m8rRw/exec",
       lockMinutes: 10
     };
 
-    function getTagId() {
+    function getTagIdFromUrl() {
       const params = new URLSearchParams(window.location.search);
-      const fromUrl = (params.get("tag") || "").trim().toUpperCase();
-      return fromUrl || OMNIQR_CONFIG.defaultTag;
+      const raw = (
+        params.get("tag") ||
+        params.get("t") ||
+        params.get("tag_id") ||
+        params.get("id") ||
+        ""
+      ).trim();
+
+      return raw ? raw.toUpperCase() : "";
     }
 
-    const currentTag = getTagId();
-    const sessionKey = `omniqr_page_sent_${currentTag}`;
+    const currentTag = getTagIdFromUrl();
+    const hasValidTag = Boolean(currentTag);
+    const sessionKey = hasValidTag ? `omniqr_page_sent_${currentTag}` : "";
     let isSubmitting = false;
     let isPageLocked = false;
-
-    document.getElementById("displayTag").textContent = `Tag ID: ${currentTag}`;
-    document.getElementById("regPageLink").href = `activate.html?tag=${encodeURIComponent(currentTag)}`;
-
-    function hasSentInThisSession() {
-      try {
-        return sessionStorage.getItem(sessionKey) === "1";
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function markSentInThisSession() {
-      try {
-        sessionStorage.setItem(sessionKey, "1");
-      } catch (_) {}
-    }
 
     function lockButtonsHard() {
       const list = document.getElementById("optionsList");
@@ -447,6 +468,15 @@
       });
     }
 
+    function unlockButtons() {
+      if (!hasValidTag || isPageLocked) return;
+      const list = document.getElementById("optionsList");
+      list.classList.remove("locked");
+      document.querySelectorAll(".opt-btn").forEach((btn) => {
+        btn.disabled = false;
+      });
+    }
+
     function showCenterBox({ icon, title, message, badgeText }) {
       document.getElementById("centerIcon").textContent = icon;
       document.getElementById("centerTitle").textContent = title;
@@ -455,11 +485,23 @@
       document.getElementById("centerBackdrop").classList.add("show");
     }
 
+    function applyMissingTagState() {
+      isPageLocked = true;
+      document.getElementById("displayTag").textContent = "Tag ID: Missing Tag ID";
+      const statusEl = document.getElementById("scannerStatus");
+      statusEl.className = "status-pill missing";
+      statusEl.innerHTML = `<span class="dot"></span> Scan a valid OmniQR tag`;
+      document.getElementById("missingTagBanner").classList.add("show");
+      document.getElementById("regPageLink").href = "activate.html";
+      lockButtonsHard();
+    }
+
     function applyPageLock(justSubmittedNow) {
       isPageLocked = true;
       lockButtonsHard();
-      document.getElementById("scannerStatus").innerHTML =
-        `<span class="dot" style="background:#5eead4;"></span> Session Locked for ${OMNIQR_CONFIG.lockMinutes} min`;
+      const statusEl = document.getElementById("scannerStatus");
+      statusEl.className = "status-pill";
+      statusEl.innerHTML = `<span class="dot" style="background:#5eead4;"></span> Session Locked for ${OMNIQR_CONFIG.lockMinutes} min`;
 
       showCenterBox({
         icon: "✅",
@@ -469,11 +511,44 @@
       });
     }
 
-    if (hasSentInThisSession()) {
-      applyPageLock(false);
+    function hasSentInThisSession() {
+      if (!hasValidTag) return false;
+      try {
+        return sessionStorage.getItem(sessionKey) === "1";
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function markSentInThisSession() {
+      if (!hasValidTag) return;
+      try {
+        sessionStorage.setItem(sessionKey, "1");
+      } catch (_) {}
+    }
+
+    if (!hasValidTag) {
+      applyMissingTagState();
+    } else {
+      document.getElementById("displayTag").textContent = `Tag ID: ${currentTag}`;
+      const statusEl = document.getElementById("scannerStatus");
+      statusEl.className = "status-pill";
+      statusEl.innerHTML = `<span class="dot"></span> Scanner: Unknown (Protected)`;
+      document.getElementById("missingTagBanner").classList.remove("show");
+      document.getElementById("regPageLink").href = `activate.html?tag=${encodeURIComponent(currentTag)}`;
+      unlockButtons();
+
+      if (hasSentInThisSession()) {
+        applyPageLock(false);
+      }
     }
 
     async function submitAlertDirect(exactAlertText, clickedBtn) {
+      if (!hasValidTag) {
+        applyMissingTagState();
+        return;
+      }
+
       if (isSubmitting || isPageLocked || hasSentInThisSession()) {
         applyPageLock(false);
         return;
@@ -501,10 +576,7 @@
         applyPageLock(true);
       } catch (err) {
         isSubmitting = false;
-        document.getElementById("optionsList").classList.remove("locked");
-        document.querySelectorAll(".opt-btn").forEach((btn) => {
-          btn.disabled = false;
-        });
+        unlockButtons();
         clickedBtn.innerHTML = originalHtml;
         showCenterBox({
           icon: "⚠️",
